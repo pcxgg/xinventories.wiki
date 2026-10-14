@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Paper%20%7C%20Spigot-1.20.5--26.1.2+-blue?logo=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA4AAAAOCAYAAAAfSC3RAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAyklEQVQokZVSQQ7DIAzz0v7/y+wyCEkDdNImTQKJ7TgBPgBuOgEHd19FZO8uT3f3BQDS93VEpGaW2s0bSJJU1cy2A9VVtR4FkjQz28ysxgCApO37IEmttWZmNcaAqjaA1FpLjJE5Z+acyzBCRHoIYbTWPMlxHJZzthgjQwiIMUJV0Xvv7u69d4oIAEBEEGMEEUHvHb13xBjh7mBmAAB3BzNDRNBaw5wTRNQCHMfhAJBSwtgRzjlJKUFVQUSIMWL8JL8HqsN/8n3+AWPvTE9qfPlzAAAAAElFTkSuQmCC" alt="Paper | Spigot">
+  <img src="https://img.shields.io/badge/Paper%20%7C%20Spigot-1.20.5--26.3-blue?logo=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA4AAAAOCAYAAAAfSC3RAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAyklEQVQokZVSQQ7DIAzz0v7/y+wyCEkDdNImTQKJ7TgBPgBuOgEHd19FZO8uT3f3BQDS93VEpGaW2s0bSJJU1cy2A9VVtR4FkjQz28ysxgCApO37IEmttWZmNcaAqjaA1FpLjJE5Z+acyzBCRHoIYbTWPMlxHJZzthgjQwiIMUJV0Xvv7u69d4oIAEBEEGMEEUHvHb13xBjh7mBmAAB3BzNDRNBaw5wTRNQCHMfhAJBSwtgRzjlJKUFVQUSIMWL8JL8HqsN/8n3+AWPvTE9qfPlzAAAAAElFTkSuQmCC" alt="Paper | Spigot">
   <img src="https://img.shields.io/badge/Java-21+-orange?logo=openjdk&logoColor=white" alt="Java 21+">
   <a href="https://github.com/PCX-SH/xInventories/blob/main/LICENSE"><img src="https://img.shields.io/github/license/PCX-SH/xInventories?color=green" alt="License"></a>
   <a href="https://github.com/PCX-SH/xInventories/stargazers"><img src="https://img.shields.io/github/stars/PCX-SH/xInventories?style=flat&color=yellow" alt="Stars"></a>
@@ -30,7 +30,7 @@
 
 ---
 
-A powerful per-world inventory management plugin for Paper and Spigot servers (1.20.5 through 26.1.2). Separate player inventories, experience, health, and more across different worlds or world groups.
+A powerful per-world inventory management plugin for Paper and Spigot servers (1.20.5 through 26.3). Separate player inventories, experience, health, and more across different worlds or world groups.
 
 ## Features
 
@@ -94,7 +94,7 @@ A powerful per-world inventory management plugin for Paper and Spigot servers (1
 
 ## Requirements
 
-- **Paper 1.20.5+** or **Spigot 1.20.5+** (1.20.5 - 26.1.2+ supported)
+- **Paper 1.20.5+** or **Spigot 1.20.5+** (1.20.5 - 26.3 supported; compiled against the 26.1.2 API so one jar runs everywhere, tested on 26.3)
 - **Java 21+** — the plugin jar targets Java 21 and runs on Java 21 servers (1.20.5 - 1.21.x). Minecraft 26.1+ servers require Java 25 per Mojang; the same jar runs there too.
 
 > **Note:** While both Paper and Spigot are supported, Paper is recommended for optimal performance and access to all features.
@@ -495,6 +495,15 @@ xInventories includes a comprehensive test suite to ensure reliability and preve
 
 > **Note:** Building/testing from source requires **JDK 25** (paper-api 26.1.2 is compiled against Java 25). The produced jar is Java 21 bytecode and still runs on Java 21 servers.
 
+The unit tests run on the Paper 26.3 API with **MockBukkit for 26.3 from the PCX-Network fork** (`org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.118.0-pcx.1`; upstream MockBukkit has no 26.3 release yet). It resolves from `mavenLocal()`, so install it once before the first build:
+
+```bash
+git clone -b minecraft/v26.3 https://github.com/PCX-Network/MockBukkit.git
+(cd MockBukkit && ./gradlew publishToMavenLocal)
+```
+
+Once the fork is pushed and tagged, JitPack serves it as `com.github.PCX-Network.MockBukkit:mockbukkit-v26.3:<tag>` (see the comment in `build.gradle`).
+
 ```bash
 # Run all tests
 ./gradlew test
@@ -506,11 +515,52 @@ xInventories includes a comprehensive test suite to ensure reliability and preve
 # build/reports/tests/test/index.html
 ```
 
+### End-to-end tests
+
+`src/test/e2e` holds a [plugwright](https://github.com/Drownek/plugwright) suite that starts real Paper 26.3 servers (newest build) with the plugin, connects mineflayer bots and checks per-world inventory separation, commands, permissions, the admin GUI, storage conversion and the importers. Needs JDK 25 and Node 22 + npm on `PATH` (the convert spec reads the SQLite file with Node's built-in `node:sqlite`).
+
+`build.gradle` declares three LocalMode environments; `./gradlew plugwrightTest` runs all of them one after the other, each in its own run directory (`src/test/e2e/generated/<env>/run`, wiped on every run):
+
+| Environment | Ports (game / RCON) | Server | Specs |
+|---|---|---|---|
+| `local` | 25568 / 25578 | xInventories with `server-files/groups.yml` (survival = world + the end, nether = world_nether) and `server-files/config.yml` (YAML storage) | everything that is not an import, plus `convert.spec.ts` (YAML -> SQLite -> YAML, backend switched by editing `config.yml` and `/xinv reload`) and `import-detect-plain.spec.ts` (nothing to import on a plain server) |
+| `imports` | 25569 / 25579 | + Multiverse-Core 5.8.1 and Multiverse-Inventories 5.3.6 (downloaded; `server-files/imports/mvi-groups.yml`), and a PerWorldInventory data folder written by hand in the PerWorldInventory-kt 2.3.2 format (`server-files/imports/PerWorldInventory`) | `import-mvi.spec.ts`, `import-pwi.spec.ts`, `import-myworlds-files.spec.ts` |
+| `myworlds` | 25570 / 25580 | + BKCommonLib 2.0.5 build 2073 and MyWorlds 2.0.1 build 370 from ci.mg-dev.eu (`useWorldInventories: true`), and a Multiverse-Inventories data folder without the plugin (`server-files/myworlds`, files written by MVI 5.3.6) | `import-myworlds.spec.ts`, `import-mvi-files.spec.ts` |
+
+Specs pin themselves to their environment (`LOCAL_ONLY` from `tests/support/environments.ts`, or `{ environments: [...] }` on the `describe.serial` block); everything else shows up as skipped in the other environments' reports. In the import environments xInventories starts with a single group (`server-files/imports/xinv-groups-single.yml`) so it never swaps inventories while the source plugin does; each import spec switches to the survival + nether groups before importing and checks the result by loading the imported inventories into the players (`/xinv load <player> <group>`, or by joining). Spec files run in no fixed order within an environment, so every spec sets up the group layout it needs.
+
+```bash
+./gradlew plugwrightTest                               # all environments
+./gradlew plugwrightTest -Pplugwright.env=imports      # one environment
+./gradlew plugwrightTest -PtestFiles=convert           # one spec file (in every environment)
+```
+
+Reports: `build/reports/plugwright/<env>.json`; server log: `src/test/e2e/generated/<env>/run/logs/latest.log`.
+
+The published plugwright 3.0.0 bots only join servers up to Minecraft 26.1, so the suite uses the **PCX-Network plugwright fork** (`3.1.0-pcx.1`, branch `pcx/26.3`), whose runner is built on the PCX-Network forks of mineflayer, minecraft-protocol and minecraft-data (protocol 777). Neither part is published:
+
+- the Gradle plugin comes from `mavenLocal()` (listed in `settings.gradle`);
+- `src/test/e2e/package.json` links the runner by path: `file:../../../../plugwright/runner-package`, i.e. a `plugwright` checkout next to this repository.
+
+```bash
+# once, next to this repository (see the fork's README, "PCX-Network fork")
+git clone -b pcx/26.3 https://github.com/PCX-Network/plugwright.git
+cd plugwright
+npm run install:packages && npm run build:packages
+(cd gradle-plugin && ./gradlew publishToMavenLocal)
+cd ../xInventories
+
+./gradlew plugwrightTest            # reports: build/reports/plugwright/<env>.json
+```
+
+CI cannot use the `file:` link: before an e2e job is added there, publish the fork's runner (`@plugwright/runner` 3.1.0-pcx.1) to an npm registry or vendor it into this repository, and point `package.json` at that.
+
 ### Test Framework
 
 - **JUnit 5** - Test framework
 - **MockK** - Kotlin mocking library
-- **MockBukkit** - Bukkit API mocking for Paper
+- **MockBukkit** - Bukkit API mocking for Paper (26.3, PCX-Network fork)
+- **plugwright** - End-to-end tests with mineflayer bots on a real Paper 26.3 server (PCX-Network fork)
 - **kotlinx-coroutines-test** - Coroutine testing utilities
 
 ### Test Categories
@@ -522,6 +572,14 @@ xInventories includes a comprehensive test suite to ensure reliability and preve
 - **Storage** - YAML, SQLite storage operations and roundtrips
 - **Services** - GroupService, StorageService, InventoryService, BackupService, MigrationService
 - **API** - Public API methods, event handling, subscriptions
+
+## Releasing
+
+1. Bump `version` in `build.gradle`, turn the `[Unreleased]` section of `CHANGELOG.md` into `[x.y.z] - YYYY-MM-DD`, and refresh `spigot-resource.bbcode`.
+2. Commit, tag `vx.y.z` and push the tag. The Release workflow builds the jar and creates the GitHub release from that changelog section.
+3. Upload the jar to SpigotMC and paste `spigot-update-x.y.z.bbcode` as the update post.
+
+`spigot-resource.bbcode` is the SpigotMC resource page. SpigotMC runs XenForo 1.4, whose BBCode is limited: only `[B] [I] [U] [S] [COLOR] [SIZE] [FONT] [URL] [IMG] [LIST] [LIST=1] [*] [CODE] [QUOTE] [SPOILER] [CENTER] [LEFT] [RIGHT] [INDENT]` render. There are no tables, headings, `[ICODE]`, `[HR]` or Markdown, so section headings are centred coloured text, inline code is `[FONT=Courier New]`, and `[CODE]` blocks go inside `[SPOILER]`s rather than lists.
 
 ## FAQ
 
