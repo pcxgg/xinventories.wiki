@@ -63,8 +63,8 @@ The SpigotMC page carries the server jar only; the Velocity jar is on GitHub.
 | Platform | Versions |
 |----------|----------|
 | Paper | 1.20.5 to 26.3 |
-| Folia | 1.20.5 to 26.3 |
-| Spigot | 1.20.5 to 26.3 |
+| Folia | 1.20.6 to 26.3 (Folia has no 1.20.5) |
+| Spigot | 1.20.6 to 26.3 (Spigot has no 1.20.5) |
 | Velocity (optional companion) | 3.4.0 and later |
 
 *   **Java 21** or newer (Java 25 for Minecraft 26.x servers).
@@ -574,6 +574,8 @@ How a player moves from server A to server B:
 3.  B's join waits for the lock, up to `timeout-seconds`, with the player's switch guard held: they cannot move items until it is done. If A still holds it after that, nothing is loaded or saved and the player is disconnected to rejoin.
 4.  Once B has the lock it reads the handoff record. Every load of that player's records must then find at least the versions A wrote. A read that comes back older or missing (a stale cached copy on B, a lagging database read) is retried every 250 ms until `timeout-seconds`; if it is still older, the load fails like an unreadable record (nothing applied, nothing saved) rather than applying old data.
 
+When Redis cannot be reached, no server can take a lock, so none can tell whether the server a player left has finished saving them: a switch to another server is refused (the player is disconnected from the server they tried, and Velocity puts them back where they were, with what they had), and players stay where they are and keep playing. Each server says once that Redis is gone and once that it is back. Sync resumes by itself when Redis answers again; each server then forgets the inventories it had cached, since the notices sent meanwhile were missed.
+
 Every save gives a record a version above any this server has seen for it, and at least the clock in milliseconds, so versions count up across servers.
 
 ### Velocity companion (optional)
@@ -811,9 +813,12 @@ suite covers: [docs/TESTING.md](docs/TESTING).
 
 ## Releasing
 
-1.  Bump `version` in `build.gradle`, turn the `[Unreleased]` section of `CHANGELOG.md` into `[x.y.z] - YYYY-MM-DD`, and refresh `spigot-resource.bbcode`.
-2.  Commit, tag `vx.y.z` and push the tag. The Release workflow builds the jar and creates the GitHub release from that changelog section.
-3.  Upload the jar to SpigotMC and paste `spigot-update-x.y.z.bbcode` as the update post.
+1.  Work through [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST): the suites and tasks to run
+    (the end-to-end suites, the GUI fuzzer, the load run, the version matrix, the proxy network)
+    and what to check by hand.
+2.  Bump `version` in `build.gradle`, turn the `[Unreleased]` section of `CHANGELOG.md` into `[x.y.z] - YYYY-MM-DD`, and refresh `spigot-resource.bbcode`.
+3.  Commit, tag `vx.y.z` and push the tag. The Release workflow builds the jar and creates the GitHub release from that changelog section.
+4.  Upload the jar to SpigotMC and paste `spigot-update-x.y.z.bbcode` as the update post.
 
 `spigot-resource.bbcode` is the SpigotMC resource page. SpigotMC runs XenForo 1.4, whose BBCode is limited: only `[B] [I] [U] [S] [COLOR] [SIZE] [FONT] [URL] [IMG] [LIST] [LIST=1] [*] [CODE] [QUOTE] [SPOILER] [CENTER] [LEFT] [RIGHT] [INDENT]` render. There are no tables, headings, `[ICODE]`, `[HR]` or Markdown, so section headings are centred coloured text, inline code is `[FONT=Courier New]`, and `[CODE]` blocks go inside `[SPOILER]`s rather than lists.
 

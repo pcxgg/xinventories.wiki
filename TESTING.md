@@ -72,37 +72,63 @@ classes are Java 17 at most.
 
 ## End-to-end tests
 
-`src/test/e2e` holds a [plugwright](https://github.com/Drownek/plugwright) suite that starts real Paper 26.3 servers (newest build) with the plugin, connects mineflayer bots and checks per-world inventory separation, commands, permissions, the admin GUI, storage conversion and the importers. Needs JDK 25 and Node 22 + npm on `PATH` (the convert spec reads the SQLite file with Node's built-in `node:sqlite`).
+`src/test/e2e` holds a [plugwright](https://github.com/Drownek/plugwright) suite that starts real servers with the plugin, connects mineflayer bots and checks per-world inventory separation, commands, permissions, the menus, storage conversion, MySQL storage and its outages, the importers, a Velocity network, and every server version the plugin claims. Needs JDK 25 (and a JDK 21 for the 1.20.x and 1.21.x rows of the version matrix), Node 22 + npm on `PATH` (the convert spec reads the SQLite file with Node's built-in `node:sqlite`), and for the MySQL and proxy environments MariaDB (`mariadbd`, `mariadb-install-db` and the `mariadb` client; it need not be running).
 
-`build.gradle` declares six LocalMode environments. `./gradlew plugwrightTest` runs the first three one after the other; the `outage` environment and the Folia and Spigot smoke environments run only on request. Each has its own run directory (`src/test/e2e/generated/<env>/run`, wiped on every run):
+It runs on the **PCX test kit**, plugwright `3.2.0-pcx.1` (see "The plugwright fork" below): every environment runs the error watcher and the PlugwrightKit helper plugin, and the kit adds the menu crawler, the GUI fuzzer, load and soak runs, the version matrix and real proxy environments. What each does here is under "The test kit".
+
+`gradle/e2e.gradle` declares nine LocalMode environments, a proxy environment and the version matrix's rows. `./gradlew plugwrightTest` runs `local`, `imports` and `myworlds` one after the other; every other one runs only through its own task. Each has its own run directory (`src/test/e2e/generated/<env>/run`, wiped on every run). Every port of every environment, database, Redis and stand-in is in the plugin's own block of the PCX port registry, 25600-25629, as an offset from one base (`-Pe2eBlock=<first port>` moves the whole block, for a second checkout beside the first; each port can still be moved alone with its own property, `-Pe2eLocalPort=...`). RCON is the game port + 10, except for `mysql`, whose RCON port would be past the block:
 
 | Environment | Ports (game / RCON) | Server | Specs |
 |---|---|---|---|
-| `local` | 25568 / 25578 | xInventories with `server-files/groups.yml` (survival = world + the end, nether = world\_nether) and `server-files/config.yml` (YAML storage) | everything that is not an import, plus `convert.spec.ts` (YAML -> SQLite -> YAML, backend switched by editing `config.yml` and `/xinv reload`) and `import-detect-plain.spec.ts` (nothing to import on a plain server) |
-| `imports` | 25600 / 25610 | + Multiverse-Core 5.8.2 and Multiverse-Inventories 5.3.6 (downloaded; `server-files/imports/mvi-groups.yml`), and a PerWorldInventory data folder written by hand in the PerWorldInventory-kt 2.3.2 format (`server-files/imports/PerWorldInventory`) | `import-mvi.spec.ts`, `import-pwi.spec.ts`, `import-myworlds-files.spec.ts` |
-| `myworlds` | 25601 / 25611 | + BKCommonLib 2.0.6 (the shaded `-all` jar of the mg-dev Maven release) and MyWorlds 2.0.1 build 370 from ci.mg-dev.eu (`useWorldInventories: true`), and a Multiverse-Inventories data folder without the plugin (`server-files/myworlds`, files written by MVI 5.3.6) | `import-myworlds.spec.ts`, `import-mvi-files.spec.ts` |
-| `folia` | 25571 / 25581 | The `local` setup on Folia 26.3 (newest build from the PaperMC downloads API, staged by `e2eServerJarFolia`) | the `SMOKE` specs: plugin enables (`lifecycle.spec.ts`), per-world separation (`separation.spec.ts`), group inventories survive a reconnect (`persistence.spec.ts`) |
-| `outage` | 25603 / 25613 | The `local` setup with MySQL settings pointing at a closed port (`server-files/config-outage.yml`), so xInventories starts in protected mode. Not part of `plugwrightTest` | `outage.spec.ts`: the plugin finishes enabling, a joining player keeps what they carry and is not switched, `/xinv status` reports it, `/xinv reload` pointing at SQLite connects and catches the player up |
-| `spigot` | 25572 / 25582 | The `local` setup on Spigot 26.3 built by BuildTools (`e2eServerJarSpigot`; the first run takes a few minutes, the jar is cached in `~/.gradle/caches/xinventories-e2e-servers`; `-Pe2eSpigotJar=<path>` uses a jar you built) | the `SMOKE` specs |
+| `local` | 25600 / 25610 | Paper 26.3 build 273 (pinned by SHA-256). xInventories with `server-files/groups.yml` (survival = world + the end, nether = world\_nether) and `server-files/config.yml` (YAML storage) | everything that is not an import, the outage or MySQL; `menus.spec.ts` and `editor.spec.ts` (see the test kit) |
+| `imports` | 25607 / 25617 | + Multiverse-Core 5.8.2 and Multiverse-Inventories 5.3.6 (downloaded; `server-files/imports/mvi-groups.yml`), and a PerWorldInventory data folder written by hand in the PerWorldInventory-kt 2.3.2 format (`server-files/imports/PerWorldInventory`) | `import-mvi.spec.ts`, `import-pwi.spec.ts`, `import-myworlds-files.spec.ts` |
+| `myworlds` | 25608 / 25618 | + BKCommonLib 2.0.6 (the shaded `-all` jar of the mg-dev Maven release) and MyWorlds 2.0.1 build 370 from ci.mg-dev.eu (`useWorldInventories: true`), and a Multiverse-Inventories data folder without the plugin (`server-files/myworlds`, files written by MVI 5.3.6) | `import-myworlds.spec.ts`, `import-mvi-files.spec.ts` |
+| `folia` | 25601 / 25611 | The `local` setup on Folia 26.3 build 30 (pinned by SHA-256) | the `SMOKE` specs (the plugin enables and names the platform, per-world separation, group inventories survive a reconnect), `menus.spec.ts`, `editor.spec.ts` |
+| `spigot` | 25602 / 25612 | The `local` setup on Spigot 26.3 (`-PspigotJar=<jar>`, checked against `-PspigotJarSha256`; without a jar BuildTools builds it once and it is cached in `~/.gradle/caches/xinventories-e2e-servers`) | as `folia` |
+| `outage` | 25609 / 25619 | The `local` setup with MySQL settings pointing at a closed port (`server-files/config-outage.yml`), so xInventories starts in protected mode | `outage.spec.ts`: the plugin finishes enabling, a joining player keeps what they carry and is not switched, `/xinv status` reports it, `/xinv reload` pointing at SQLite connects and catches the player up |
+| `paper2`, `paper3` | 25626 / 25627, 25628 / 25629 | The `local` setup again, so the admin menu fuzz shards can run on three servers at once | `on-demand/sweep-admin-*.spec.ts` when named |
+| `folia2`, `folia3` | 25626 / 25627, 25628 / 25629 (never together with `paper2` and `paper3`) | The `folia` setup again, for the same on Folia | `on-demand/sweep-admin-*.spec.ts` when named |
+| `mysql` | 25620 / 25621 | The `local` setup on MySQL storage (`storage.type: mysql`, MySQL's driver as the server ships it) on a throwaway MariaDB (below) | `mysql.spec.ts`: real players' inventories saved by a world change and a relog are rows in `xinventories_player_data` and come back from the database once the cache is cleared; then the database goes away while a player is online (the plugin is pointed at a relay on 25623 that the spec cuts and restores) and comes back: the player keeps what they carry and is not switched, the plugin reconnects by itself, the held switch is made, and nothing carried through the outage is lost or doubled |
+| `proxyVelocity` | Velocity 25604; lobby 25605 / 25615; survival 25606 / 25616 | Velocity 4.3.1 build 45 (`-Pe2eVelocity=3.4.0`: 3.4.0 build 566) with the companion (`velocity-companion`'s jar), modern forwarding, in front of lobby (Paper 26.3) and survival (Folia 26.3); both backends on one MariaDB and network sync on a throwaway Redis on 25624 (below), with `sync.proxy-companion: true` | `on-demand/proxy.spec.ts`: Velocity runs the companion, both backends are connected to MySQL and Redis, and a bot that switches servers through the proxy takes its inventory along both ways; six switches back and forth at once (both servers saving and loading the player together); Redis stopped and started again empty (a switch meanwhile is refused and the player stays with what they had, sync resumes by itself); the lobby stopping while the player switches away from it (the last test: the lobby does not come back). Each checks the exact item counts after every crossing |
+| matrix rows (`paper-1_20_5` ... `spigot-26_3`) | 25603 / 25613, one at a time | Paper 1.20.5, 1.20.6, 1.21.1, 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3; Folia 1.20.6, 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3; Spigot 1.20.6 to 26.3 for the jars given (see `e2eMatrix`) | the `SMOKE` specs |
 
-Every e2e server sets `-Dxinventories.service.url=http://127.0.0.1:1`, so none reaches api.pcx.sh, except `local`, which asks `http://127.0.0.1:25590` (`XINV_E2E_SERVICE_PORT`, or `-Pe2eServicePort` for the server alone). `service.spec.ts` listens there only while each of its tests runs: `/xinv changelog`, `/xinv language download` and `/xinv report` against a stand-in. Nothing listens at start-up, so the plugin starts without an answer, as it does when the service is down.
+The databases: by default plugwright starts a throwaway MariaDB for `mysql` (port 25622) and for `proxyVelocity` (25614): a fresh data directory under the environment's generated directory, listening on 127.0.0.1 only, stopped by pid afterwards, never the machine's own server. `-Pe2eDatabase=<host>:<port>` uses a MariaDB you started instead (it needs the databases `xinv_e2e_mysql` and `xinv_e2e_proxy` and the user `-Pe2eDatabaseUser`/`-Pe2eDatabasePassword`, both `plugwright` unless given). The Redis of `proxyVelocity` is the redis-server 6.2.6 binary embedded-redis (a test dependency) carries for Linux x86-64, started by `e2eRedisStart` before the environment and stopped by `e2eRedisStop` after it; the proxy environment runs only on Linux x86-64.
 
-Specs pin themselves to their environment (`LOCAL_ONLY` or `SMOKE` from `tests/support/environments.ts`, or `{ environments: [...] }` on the `describe.serial` block); everything else shows up as skipped in the other environments' reports. In the import environments xInventories starts with a single group (`server-files/imports/xinv-groups-single.yml`) so it never swaps inventories while the source plugin does; each import spec switches to the survival + nether groups before importing and checks the result by loading the imported inventories into the players (`/xinv load <player> <group>`, or by joining). Spec files run in no fixed order within an environment, so every spec sets up the group layout it needs.
+Every e2e server sets `-Dxinventories.service.url=http://127.0.0.1:1`, so none reaches api.pcx.sh, except `local`, which asks `http://127.0.0.1:25625` (`-Pe2eServicePort`). `service.spec.ts` listens there only while each of its tests runs: `/xinv changelog`, `/xinv language download` and `/xinv report` against a stand-in. Nothing listens at start-up, so the plugin starts without an answer, as it does when the service is down. bStats is switched off on every e2e server.
+
+The ports the specs need besides the servers' own (the service stand-in, the database relay, Redis) are staged in every run directory as `xinv-e2e-ports.json` and read through `tests/support/ports.ts`, so they move with the block.
+
+Specs pin themselves to their environments (`LOCAL_ONLY`, `SMOKE`, `MYSQL_ONLY` from `tests/support/environments.ts`, or `{ environments: [...] }`); everything else shows up as skipped in the other environments' reports. `SMOKE` lists the version matrix rows too (`MATRIX`, which must name the rows `gradle/e2e.gradle` makes). In the import environments xInventories starts with a single group (`server-files/imports/xinv-groups-single.yml`) so it never swaps inventories while the source plugin does; each import spec switches to the survival + nether groups before importing and checks the result by loading the imported inventories into the players (`/xinv load <player> <group>`, or by joining). Spec files run in no fixed order within an environment, so every spec sets up the group layout it needs.
 
 ```bash
-./gradlew plugwrightTest                               # all environments
+./gradlew plugwrightTest                               # local, imports, myworlds (Paper 26.3)
 ./gradlew plugwrightTest -Pplugwright.env=imports      # one environment
 ./gradlew plugwrightTest -PtestFiles=convert           # one spec file (in every environment)
-./gradlew plugwrightTestFolia                          # Folia smoke run
-./gradlew plugwrightTestSpigot                         # Spigot smoke run (BuildTools on first use)
+./gradlew plugwrightTestFolia                          # Folia 26.3
+./gradlew plugwrightTestSpigot -PspigotJar=<jar> -PspigotJarSha256=<hex>   # Spigot 26.3
 ./gradlew plugwrightTestOutage                         # storage unreachable at start (protected mode)
+./gradlew plugwrightTestMysql                          # real players on MySQL, and a database outage
+./gradlew e2eFuzz | e2eLoad | e2eSoak | e2eMatrix | plugwrightTestProxy   # on demand, below
 ```
 
-Reports: `build/reports/plugwright/<env>.json`; server log: `src/test/e2e/generated/<env>/run/logs/latest.log`.
+Reports: `build/reports/plugwright/<env>.md` (and `.json`, `junit/<env>.xml`), the latest of each; every run keeps its own copy in `build/reports/plugwright/runs/<stamp>-<env>[-<filters>]/`. The kit's own output (menu maps, fuzz reports and replays, load reports) is in `build/reports/plugwright/kit/<env>/`. Server log: `src/test/e2e/generated/<env>/run/logs/latest.log`.
 
-The published plugwright 3.0.0 bots only join servers up to Minecraft 26.1, so the suite uses the **pcxgg plugwright fork** (`3.1.0-pcx.1`, branch `pcx/26.3`), whose runner is built on the pcxgg forks of mineflayer, minecraft-protocol and minecraft-data (protocol 777). Neither part is published:
+### The test kit
 
-*   the Gradle plugin comes from `mavenLocal()` (listed in `settings.gradle`);
+*   **Error watcher.** On in every environment: a line at ERROR/SEVERE, or a stack trace, that names `sh.pcx.xinventories` or xInventories (in any case, as a whole word) while a test runs fails that test and names its step; one logged while no test runs is a result of its own (`[error watcher] server startup`, `between tests`, `server shutdown`). A test that provokes one on purpose allows exactly that pattern with `{ allowErrors: [...] }` and says why: `mysql.spec.ts`'s outage tests allow the one "Lost the connection ... protected mode" line and "Failed to save version <uuid>" (the version waits in `pending-history.yml`), nothing else; the proxy spec's Redis outage allows the lines that name Redis. The `outage` environment's expected start-up line is allowed in `plugwrightTestOutage`'s own error watcher section only. `-Pplugwright.errorWatcher=false` turns it off for one run.
+*   **Menus** (`menus.spec.ts`, on Paper, Folia and Spigot 26.3). The crawler opens every menu reachable from the entry commands in `tests/support/menus.ts` (`/xinv gui` and its subcommands for templates, groups, bulk operations, search, lookup, the editor, versions, deaths and the comparison; `/xinv vault`; `/xinv mine view nether`) by left-clicking each slot it may, and compares the map (titles, sizes, every slot's item, name, lore and where a click leads) with `src/test/e2e/snapshots/menus.menu.json`, one map for Paper and Folia as in the other PCX plugins, and `menus-spigot.menu.json` on Spigot, which differs for one reason only: the bots cannot read the two menus that hold sign items on Spigot (the material list and the group conditions; `neverClickOn` in `menus.ts` gives the captured packet), so the crawl does not enter them there. A missing snapshot fails the test; `-Pplugwright.updateSnapshots` writes it (read the run's `build/reports/plugwright/kit/<env>/<snapshot>.menu.txt` first, and commit the file after an intended menu change). What the crawl leaves alone, each with its reason in `menus.ts`: `NEVER_CLICK` (buttons that delete or overwrite data, act on every player of a group, replace the bot's own inventory, or edit group configuration) and `crawlSkip` (filler panes, the inventory editor, toggles and filters whose every state would be a menu of its own, all but the first entry of the long material and enchantment lists and of the version and death lists, other bots). The crawler's clicks are left clicks, so it opens the first version and the first death, whose left click previews them; the fuzzer never clicks those entries (a right click restores, shift-right deletes). `prepareMenuPlayer` gives the bot a version (by its walk through the nether) and a death (killed with nothing in its inventory). `stableMenuMap` takes out what changes from run to run (bot names, UUIDs, numbers, a death's location, and the list entries other tests leave behind). The spec also fails when opening the menus makes the server load its legacy material support.
+*   **The inventory editor** (`editor.spec.ts`, Paper, Folia and Spigot 26.3) is the one menu that moves real items by design, so instead of the fuzzer's "nothing gained" rule it has its own: every click type a client can send (pick up and place, shift-clicks both ways, right-click splits, number keys, offhand swap, Q and ctrl-Q, double click, left and right drags, closing with an item on the cursor, throwing it out of the window, and every click type on each armour placeholder and control slot except "Clear Inventory"), each followed by closing the editor (which saves) and opening it again: what the admin holds (inventory, cursor, items dropped nearby) plus what the editor shows in its 36 inventory slots is the same, item for item, and nothing of the editor's own ever reaches the admin.
+*   **GUI fuzzer** (`./gradlew e2eFuzz`, `tests/on-demand/fuzz.spec.ts`, Paper, Folia and Spigot 26.3 one after another). Every slot of every crawled menu with every click a client can send, with an item on the cursor and in the inventory, then seeded random sequences; after each action it compares everything the bot could have gained with the baseline, item by item with their complete data. The player's own menus (`/xinv mine view`, `/xinv vault`) run first and to the end (20 minutes at most); then the admin menus that show stored items (the views of a player's inventories and ender chest, the comparison, and the previews of a version and of a death), to the end (an hour at most, 100 minutes on Folia, four empty slots per menu); every other admin menu is fuzzed by `./gradlew e2eFuzzAdmin` (`tests/on-demand/sweep-admin-a`, `-b` and `-c`, the shards of `ADMIN_SHARDS` in `tests/support/fuzz.ts`, 50 to 70 minutes each on Paper and Spigot, the fuzzer given 95 minutes each there and 160 on Folia, which takes about one and a half times as long), each menu to the end: a menu left unfinished, a shard menu the crawl did not reach, or an admin menu no shard names fails the test. `e2eFuzzAdmin` runs the shards on Paper one after another; to run them at the same time, start `./gradlew plugwrightTestLocal -PtestFiles=sweep-admin-a`, and once its tests are compiled (the run has started its server), `./gradlew plugwrightTestPaper2 -PtestFiles=sweep-admin-b -x plugwrightCompileTests` and `./gradlew plugwrightTestPaper3 -PtestFiles=sweep-admin-c -x plugwrightCompileTests` in two more shells (`paper2` and `paper3` are the `local` setup on ports of their own). On Folia the same with `plugwrightTestFolia`, `plugwrightTestFolia2` and `plugwrightTestFolia3`; on Spigot, one after another, `plugwrightTestSpigot -PtestFiles=sweep-admin`. xInventories' menus leave the player's own inventory usable, so every cursor variant runs. A finding comes with its clicks and a replay spec in `kit/<env>/fuzz-replays/`. No slot legitimately gives items (`EXPECTED_GAINS` is empty); the editor is fuzzed by `editor.spec.ts` instead.
+*   **Load** (`./gradlew e2eLoad`, `tests/on-demand/load.spec.ts`, Paper, Folia and Spigot 26.3): 25 bots for 2 minutes, parked on a walled platform above the spawn and invulnerable, each made op on its first action, walking, looking, switching slots and running the commands players and staff use most (`/xinv`, `/xinv whoami`, `/xinv save`, `/xinv history`, `/xinv status`), and switching inventories all the time: a round trip into the nether's group and back, and survival to creative and back (`tests/support/load.ts`). It fails on the kit's thresholds (at least 18 TPS, average tick under 50 ms, p95 under 100 ms, no disconnect, no death, at most 5% of actions failing). `-Pplugwright.loadBots`, `-Pplugwright.loadDuration=<seconds>`.
+*   **Soak** (`./gradlew e2eSoak`, `tests/on-demand/soak.spec.ts`): the same loop for 30 minutes, sampled every 30 s after a full GC; a run of 30 minutes or more judges the heap trend (growing fails it, flat passes), a shorter one (`-Pplugwright.soakDuration`) reports it INCONCLUSIVE. Narrow it with `-Pplugwright.env=local`.
+*   **Version matrix** (`./gradlew e2eMatrix`): the `SMOKE` specs (`lifecycle`, `separation`, `persistence`) on every server the plugin claims, one at a time: Paper 1.20.5 to 26.3, Folia 1.20.6 to 26.3 (Folia has no 1.20.5, nor 1.21.1), Spigot 1.20.6 to 26.3 for the jars given (`-Pspigot1206Jar`, `-Pspigot1211Jar`, `-Pspigot1214Jar`, `-Pspigot12111Jar`, `-Pspigot2612Jar`, `-Pspigot262Jar`, `-PspigotJar`; BuildTools has no Spigot 1.20.5: `--rev 1.20.5` builds 1.20.6). Paper and Folia are pinned by build and SHA-256; each Spigot row by the SHA-256 of the jar built for this project (`spigotBuiltSha256` in `gradle/e2e.gradle`, BuildTools build 201), or `-P<row>Sha256` for another jar. 1.20.x and 1.21.x run on Java 21 (`-Pe2eJava21Home=<JDK 21>`, or they are left out). The summary is `build/reports/plugwright/matrix-versions.md`. The smoke specs read `server.platform`, so their platform check ("Running on <platform>" in the log) holds on every row.
+*   **Proxy** (`./gradlew plugwrightTestProxy`): the `proxyVelocity` environment above.
+
+### The plugwright fork
+
+The published plugwright 3.0.0 bots only join servers up to Minecraft 26.1, so the suite uses the **pcxgg plugwright fork** (`3.2.0-pcx.1`, branch `pcx/26.3`, the test kit), whose runner is built on the pcxgg forks of mineflayer, minecraft-protocol and minecraft-data (protocol 777). Neither part is published:
+
+*   the Gradle plugin comes from `mavenLocal()`, and only when it is there: `settings.gradle` looks for it and sets `pcxTestKit`, and `build.gradle` then applies it and the end-to-end configuration in `gradle/e2e.gradle`. Without it the build, the unit tests and the jars work as usual and the `plugwright*` and `e2e*` tasks are left out (`-PpcxTestKit=true` fails the build instead, `-PpcxTestKit=false` leaves the kit out even when it is installed);
 *   `src/test/e2e/package.json` links the runner by path: `file:../../../../plugwright/runner-package`, i.e. a `plugwright` checkout next to this repository.
 
 ```bash
@@ -113,17 +139,17 @@ npm run install:packages && npm run build:packages
 (cd gradle-plugin && ./gradlew publishToMavenLocal)
 cd ../xInventories
 
-./gradlew plugwrightTest            # reports: build/reports/plugwright/<env>.json
+./gradlew plugwrightTest            # reports: build/reports/plugwright/<env>.md
 ```
 
-In CI, every job runs `.github/actions/bootstrap-forks` before its first Gradle step: it clones `pcxgg/plugwright` (and, for jobs that run the unit tests, `pcxgg/MockBukkit`) at pinned commits, publishes them to Maven local and caches the result per commit. Bump the `plugwright-ref` / `mockbukkit-ref` defaults in that action after changing a fork. CI cannot use the `file:` link for the runner: before an e2e job is added there, publish the fork's runner (`@plugwright/runner` 3.1.0-pcx.1) to an npm registry or vendor it into this repository, and point `package.json` at that.
+In CI, every job runs `.github/actions/bootstrap-forks` before its first Gradle step. It builds `pcxgg/MockBukkit` (for the jobs that run the unit tests) at a pinned commit, and the test kit from the private repository `github.com/pcxgg/plugwright-kit` (branch `pcx/test-kit`, pinned commit `7413f3304da9`, which builds `3.2.0-pcx.1`) with the repository's read-only deploy key, the secret `PLUGWRIGHT_KIT_KEY`, which each workflow passes to the action as an input. The key is written to a file only the runner user can read, used through `GIT_SSH_COMMAND` with `IdentitiesOnly` and github.com's published host keys pinned, never printed, and deleted in a step that always runs. Both are published to Maven local. The kit is never cached: any run of this repository can restore a cache entry written on the default branch, a pull request from a fork included, so no job that has the kit saves a cache. Each job decides whether it has the key before `setup-gradle`, whose cache is read-only in a job with the kit (and on any branch but `main`); MockBukkit's cache (`~/.m2/repository/org/mockbukkit` only) is saved only by a job without the kit; CodeQL's dependency caching is off. `.github/scripts/check_caches.py` (run by the Build workflow, with `--self-test`) checks every workflow for this and lists what each saving step would save, and the `cache-guard` action, the last step of every Gradle job, lists the paths and fails the job if a saving step would hold the kit. On a push to `main` the Build workflow's `warm-cache` job builds without the key and is the one job that saves the Gradle cache. Without the key (a pull request from a fork, Dependabot) the kit's steps are skipped with a notice, and the build and the unit tests run without it; the Build, Test, Lint, Coverage, Documentation and matrix workflows have a `without-test-kit` input for `workflow_dispatch` that runs them that way with the key present. No CI job runs the end-to-end suites: the runner is linked by a `file:` path, so before one is added, publish the fork's runner (`@plugwright/runner` 3.2.0-pcx.1) to an npm registry or vendor it into this repository, and point `package.json` at that.
 
 ## Tools
 
 *   **JUnit 5** - Test framework
 *   **MockK** - Kotlin mocking library
 *   **MockBukkit** - Bukkit API mocking for Paper (26.3, pcxgg fork)
-*   **plugwright** - End-to-end tests with mineflayer bots on a real Paper 26.3 server (pcxgg fork)
+*   **plugwright** - End-to-end tests with mineflayer bots on real Paper, Folia and Spigot servers and a Velocity proxy (pcxgg fork 3.2.0-pcx.1, the PCX test kit)
 *   **kotlinx-coroutines-test** - Coroutine testing utilities
 
 ## What the suites exercise
@@ -142,41 +168,166 @@ Unit tests (`./gradlew test`, JUnit 5 + MockK + MockBukkit 26.3):
 *   Of the other skipped cases, 24 are `@Disabled` (among them the kit contract cases allowed with a
     reason, see above) and 9 skip themselves where MockBukkit throws `UnimplementedOperationException`
     (as of the 4538-case run on 2026-12-08: 79 skipped in all without a database server, 53 with
-    MariaDB, where `MysqlStorageContractTest` skips its own 2 allowed cases).
+    MariaDB, where `MysqlStorageContractTest` skips its own 2 allowed cases; 78 of 4630 in the
+    test-kit run below).
 *   `ApiCompatibilityTest` checks the compiled main classes against the Paper and Spigot 1.20.6 APIs
     and the Paper 26.3 API; it does not run the plugin on those versions.
 *   Stand-ins replace Redis (an embedded Redis or a mocked client), WorldGuard, Vault, Discord's HTTP
     endpoint, a Velocity proxy, and HuskSync's and MySQLPlayerDataBridge's databases (built to their
     documented layouts).
 
-End-to-end suite (`./gradlew plugwrightTest`, real servers with mineflayer bots):
+End-to-end suites (real servers with mineflayer bots):
 
-*   `local`, `imports` and `myworlds` run on Paper 26.3. `folia` and `spigot` run the three `SMOKE`
-    specs (the plugin enables, per-world separation, inventories survive a reconnect) on Folia 26.3
-    and Spigot 26.3, and only when started on their own.
-*   No server older than 26.3 is started by either suite.
+*   `local`, `imports` and `myworlds` run on Paper 26.3; `folia` and `spigot` run the `SMOKE` specs
+    (the plugin enables and names the platform, per-world separation, inventories survive a
+    reconnect), the menu map and the inventory editor on Folia and Spigot 26.3; `outage` and `mysql`
+    run on Paper 26.3 only.
+*   `e2eMatrix` starts every claimed server from Paper 1.20.5 and Folia and Spigot 1.20.6 to 26.3
+    (21 rows), but runs only the `SMOKE` specs there: everything else has run on 26.3 only.
+*   `e2eFuzz` fuzzes the player's menus and the admin menus that show stored items on Paper, Folia
+    and Spigot 26.3; `e2eFuzzAdmin` every other admin menu, on Paper (Folia and Spigot by hand).
+*   `plugwrightTestProxy` runs one network: Velocity 4.3.1 (or 3.4.0 with 1.21.4 backends), a Paper
+    and a Folia backend, MariaDB and Redis (stopped and started again by the spec). Not BungeeCord (xInventories has no BungeeCord module),
+    not a Spigot backend.
 
 ## Not exercised by any test here
 
-*   A real Redis server with two Minecraft servers (network sync and the handoff), and a real Velocity
-    proxy with the companion plugin.
-*   WorldGuard (region groups), Vault with an economy plugin (per-group balances, the death restore
-    cost), a real Discord webhook, PlaceholderAPI and LuckPerms on a server.
-*   Real HuskSync or MySQLPlayerDataBridge data.
-*   A MySQL server. `ServerStorageTest`'s MySQL cases have run only with MySQL's driver
-    (Connector/J) against a MariaDB server (see Recorded runs), so the `player_name` widening
-    migration has not run on real MySQL.
-*   The `schema_version` migrations on PostgreSQL: its one recorded run predates them
-    (`SchemaMigratorTest` runs them on SQLite; the 2026-12-07 run on MariaDB below).
+*   A MySQL server (only MariaDB, with MySQL's driver), and PostgreSQL on a real server: the
+    `schema_version` migrations on PostgreSQL ran only in `SchemaMigratorTest` on SQLite (its one
+    recorded `ServerStorageTest` run predates them).
 *   `ServerStorageTest`'s cases added since its 2026-12-05 PostgreSQL run (the conditional save of a
     replayed journal, the stored player names for the name index) have run on MariaDB only, with
     both drivers (see Recorded runs). CI never runs `ServerStorageTest` against a server.
-*   Paper, Spigot and Folia from 1.20.5 to 26.2: only the API checks above cover them.
-*   On Folia and Spigot, everything outside the three `SMOKE` specs.
+*   WorldGuard (region groups), Vault with an economy plugin (per-group balances, the death restore
+    cost), a real Discord webhook, PlaceholderAPI and LuckPerms on a server.
+*   Real HuskSync or MySQLPlayerDataBridge data.
+*   Network sync beyond what `proxy.spec.ts` does (one switch each way, six quick switches back and
+    forth, a Redis outage and recovery, the server left stopping mid-switch) and `ShutdownHandoffTest`
+    (an embedded Redis: a disable while a quit's save is being written, a lock taken over from a
+    server that announced its stop, a crashed server's lock waited out): a server crashing
+    (killed, not stopped) mid-switch on a real network, a server stopping while Redis is away,
+    more than two backends, a Spigot backend. The companion's
+    refusal of a faked switch notice (unit-tested).
+*   On Folia and Spigot, everything outside the `SMOKE` specs, the menus and the editor; on servers
+    older than 26.3, everything outside the `SMOKE` specs.
 
 ## Recorded runs
 
 Exact runs, newest first. Only what is listed here was run; nothing else is claimed.
+
+*   2026-12-09, afternoon, after the shutdown fix (same kit and machine, every port in the block
+    25600-25629):
+    *   The stranded-player bug of the morning's third proxy run (the lobby's disable closed Redis
+        while a quit's handoff was in flight) was reproduced first by `ShutdownHandoffTest` (embedded
+        Redis): with the old disable order its two hand-over cases failed, with the new one all six
+        pass. The disable's wait was checked to drain main-thread tasks queued after it began (the
+        test fails when they are drained only once).
+    *   `./gradlew build -x detekt --rerun-tasks`: 4571 cases passed, 0 failed, 79 skipped (3 min 15 s).
+    *   `plugwrightTestProxy` (Velocity 4.3.1, Paper and Folia 26.3 backends, MariaDB on 25614, Redis
+        on 25624): 5 passed, then ten runs in a row of 5 passed each (1 min 12 s to 1 min 13 s), then,
+        after the preview title fix, ten more in a row of 5 passed each (1 min 13 s to 1 min 17 s).
+        The lobby-stop hang of the morning was not seen in any of them (no disable waited, the
+        watchdog never fired), so it is still only explained, not reproduced; see CHANGELOG.md.
+    *   The menu maps with the version and death previews: Paper and Spigot rewritten, Folia matched,
+        Paper matched again; after the preview title fix Paper and Spigot rewritten, Folia matched.
+    *   `fuzz.spec.ts`, no finding: Paper first failed its item views test, both previews left
+        incomplete (1239 actions each could not run: the fuzzer could not reopen a preview once its
+        title said "1 minute ago"; fixed, see CHANGELOG.md). Then Paper 2 passed (575 s and 3225 s),
+        Spigot 2 passed (573 s and 3227 s); in both the comparison, both previews, the two inventory
+        views and the ender chest complete. Folia: the hour ran out in the last inventory view (the
+        previews complete), so Folia got 100 minutes; the next run lost a death preview (a zombie
+        killed the bot a second time during the crawl, the new death became the list's first entry,
+        1239 actions could not reopen the mapped one), so the bot now takes Resistance after its
+        recorded death; then Folia 2 passed (890 s and 4424 s), every menu complete. The menu
+        maps matched unchanged on all three after that; Paper's and Spigot's fuzz runs above predate
+        the Resistance and were not repeated.
+    *   The admin shards, no finding, every menu complete: Spigot 26.3 one after another, a 59 min,
+        b 57 min, c 72 min (the material list and the conditions menu not entered there, as before).
+        Folia 26.3: a first run of shard a on its own with the 95-minute budget ran out in its last
+        menu (Select Group, 666 of 1262 actions); with Folia's own budget, a, b and c at the same time
+        on `folia`, `folia2` and `folia3`: a 103 min, b 98 min, c 103 min.
+    *   Not run this time: the rest of `plugwrightTest`, Folia and Spigot (only the specs named
+        above), the version matrix, Velocity 3.4.0, `e2eLoad`, `e2eSoak`, a crash (not a stop) of a
+        backend.
+
+*   2026-12-09, after the review of the test kit (plugwright 3.2.0-pcx.1 from the live checkout
+    at 7413f33), on this machine (JDK 25), every port in the block 25600-25629:
+    *   `./gradlew build -x detekt --rerun-tasks`: 4641 cases (the companion's included), 0 failed,
+        78 skipped.
+    *   `plugwrightTest`: `local` 65 passed (25600/25610), `imports` 18 (25607/25617), `myworlds` 10
+        (25608/25618); `plugwrightTestFolia` 12 (25601/25611); `plugwrightTestSpigot` 12 (25602/25612,
+        `spigot-26.3.jar` SHA-256 f3ed3791...); `plugwrightTestOutage` 4 (25609/25619, the start-up
+        line allowed in that task only); `plugwrightTestMysql` 7 (25620/25621, MariaDB 10.11.14 on
+        25622, relay 25623; the first world change of the outage held after 5.1 and 6.7 s); the matrix
+        row `paper-26_3` 10 passed, 8 skipped (25603/25613). None failed.
+    *   The menu maps: Paper and Folia matched the shared `menus.menu.json` unchanged; Spigot's was
+        rewritten after the filler-name fix and the never-clicked conditions button, then matched.
+    *   `e2eFuzz` (`fuzz.spec.ts`), no finding: Paper and Folia each 2 passed (the player's menus, the
+        vault 1262 actions and the view 392; the comparison 1262, the two inventory views 1262 each,
+        the ender chest 848, all complete; 47 and 65 minutes); Spigot 2 passed, the comparison now
+        complete (1262), 46 minutes. Before the fix it could not be reopened after the admin crawl
+        had opened the conditions menu (see `neverClickOn`).
+    *   `sweep-admin-a`, `-b`, `-c` on Paper, three servers at once (`local`, `paper2`, `paper3`):
+        shard a 14 menus in 58 min, b 9 in 65 min, c 9 in 70 min, every menu complete, no finding. A
+        first run with the scope and group menus in shard b failed on Select Group (1244 of 1262
+        actions when its budget ran out), as it should; they moved to shard a.
+    *   `plugwrightTestProxy` on Velocity 4.3.1 (Paper and Folia 26.3 backends, MariaDB on 25614,
+        Redis on 25624): 5 tests, five runs. The first passed; the second failed in "a server that
+        stops while the player switches away from it" (the lobby hung over 40 s in its disable and
+        survival refused the player; fixed, see CHANGELOG.md); the last three passed.
+    *   Not run this time: the version matrix's other rows, Velocity 3.4.0, `e2eLoad`, `e2eSoak`, the
+        admin shards on Folia and Spigot.
+
+*   2026-12-08, the PCX test kit (plugwright 3.2.0-pcx.1), all on this machine (JDK 25; JDK 21 for
+    the 1.20.x and 1.21.x servers; MariaDB 10.11.14 started by hand for `-Pe2eDatabase`):
+    *   First, the suites unchanged on the new runner (the error watcher on in its every-ERROR mode,
+        as the build named no plugin yet): `local` 62 passed, `imports` 18, `myworlds` 10, `folia` 9,
+        `spigot` 9, none failed; `outage` 4 passed, and its server start failed the watcher on the
+        expected protected-mode line and three "No SLF4J providers were found" lines.
+    *   Findings, each fixed with a test (see CHANGELOG.md): the SLF4J lines (no provider in the
+        plugin's class loader); "Initializing Legacy Material Support" when the inventory search's
+        material menu opened (menu crawler); network sync disabling the plugin at start (Jedis 8 needs
+        redis-authx-core) and then losing its subscription on the first message (proxy environment);
+        a world change in the first seconds of a database outage reported as an unreadable inventory
+        (mysql environment); Spigot and Folia claimed from 1.20.5, which neither has.
+    *   Final runs, on the last commit: `./gradlew build -x detekt --rerun-tasks`: 4630 cases (the
+        companion's 2 included), 0 failed, 78 skipped; `verifyShadedJar` passed (1516 and 2 classes).
+        `plugwrightTest`: `local` 64 passed and 1 failed (`editor.spec.ts`: a stack the admin dropped
+        was picked up by the edited player standing near it; the spec now parks the admin on the
+        helper's platform and passed twice in the same order afterwards), `imports` 18, `myworlds` 10.
+        `plugwrightTestFolia` 12 passed in its run before (11 and the same editor failure in the last;
+        the parked spec then passed twice), `plugwrightTestSpigot` (Spigot 26.3, the BuildTools jar
+        `spigot-26.3-4665.jar`, SHA-256 f3ed3791...) 12 passed, `plugwrightTestOutage` 4 passed,
+        `plugwrightTestMysql` 7 passed. The menu maps matched their snapshots on all three platforms.
+    *   `e2eMatrix`: 21 rows (Paper 1.20.5, 1.20.6, 1.21.1, 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3;
+        Folia 1.20.6, 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3; Spigot 1.20.6 to 26.3), 10 passed and 0
+        failed on each, 16 minutes.
+    *   `e2eLoad` (25 bots, 120 s): Paper TPS 20, MSPT 11.48 ms average and 28.47 ms p95, 0 of 1736
+        actions failed; Folia TPS 20, tick interval p95 50.96 ms, 0 of 1831; Spigot TPS 19.99 lowest,
+        tick interval p95 53.07 ms, 0 of 1426; no death, no disconnect on any.
+    *   `e2eSoak` on Paper only (25 bots, 30 minutes): passed, heap trend flat by the kit's rule
+        (46.4 MB/hour, R² 0.87, 95% interval 41.5 to 51.3, 59 samples over 29 minutes; the limit is
+        100 MB/hour), TPS 20, MSPT 10.87 ms average and 30.21 ms p95, 0 of 24923 actions failed.
+        Folia and Spigot were not soaked.
+    *   `plugwrightTestProxy`: 2 passed on Velocity 4.3.1 build 45 (Paper and Folia 26.3 backends)
+        and 2 on Velocity 3.4.0 build 566 (Paper 1.21.4 build 232 and Folia 1.21.4 build 6), each
+        with MariaDB and the embedded-redis 6.2.6 binary.
+    *   `e2eFuzz`: no finding anywhere it ran. The player's own menus ran to the end on Paper and
+        Folia (the vault 1262 actions, the view of another group 392); the admin main menu 1262
+        actions on Paper (complete) and 720 on Folia (the budget ran out, in the run before the
+        admin menus were split). On Paper the admin menus that show stored items ran to the end (the
+        comparison 1262 actions, the two views of the bot's nether inventory 1262 each, its ender
+        chest 848; no preview of a version or a death, whose entries the crawl does not click), and of
+        the other admin menus the main menu (1262) and part of the template
+        manager (316) within the 480-second budget; the other 30 or so admin menus were not reached.
+        On Spigot the player's own menus ran to the end; of the menus that show stored items the
+        ender chest and one inventory view finished, the comparison and the other view did their
+        1262 systematic actions but not all their random sequences within the 40 minutes the spec then
+        allowed (now an hour); of the other admin menus the main menu (1262, not all random sequences)
+        and part of the template manager (309). On Folia only the player's menus and part of the main
+        menu ran (the run before the split).
+    *   Not run: the soak on Folia and Spigot; `editor.spec.ts`'s last version in a full Folia run
+        (it passed twice on its own on Folia, 216 and 227 s, and once on Spigot, 191 s).
 
 *   2026-12-08, after the unit-test kit came in: `./gradlew test :velocity-companion:test --rerun-tasks` (JDK 25) with `XINVENTORIES_TEST_MYSQL_URL`, `XINV_TEST_MYSQL` and
     `XINV_TEST_MARIADB` set to a throwaway MariaDB 10.11.14 server: 4538 cases, 0 failed, 53 skipped
