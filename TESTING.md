@@ -155,6 +155,8 @@ Working on the kit itself, with a live plugwright checkout instead of the publis
 
 Every Gradle step gets the read token from the secret `PCX_REPO_TOKEN` as an environment variable of that step only (never an action's input, never job-wide, never on a command line, and no Gradle step runs with `--info`, `--debug` or `--scan`), so the kit and every Central and Plugin Portal dependency come from repo.pcx.sh: nothing is cloned over SSH and nothing of the kit is built. The Build workflow also compiles the end-to-end specs against the published runner (`plugwrightCompileTests`); no CI job runs the end-to-end suites.
 
+Where reports or logs are uploaded as artifacts (public, and GitHub masks no secret in an artifact), the token never reaches the tests or a server: the Test, Coverage and unit-test jobs give it only to `./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process resolveDependencies`, which resolves every dependency into the Gradle home and leaves no process behind, and then run `./gradlew --offline test` (and `jacocoTestReport`) with the placeholder `offline` in `PCX_REPO_TOKEN`, so settings.gradle declares the same repositories and nothing is downloaded. The smoke start (`runServer`, whose `server.log` is uploaded) resolves the same way first and then starts the server with the placeholder, not `--offline` (run-paper downloads Paper itself). `check_caches.py` refuses a step that starts a server (`runServer`, `plugwrightTest*`, `e2e*`, `java -jar`) with the token, and a step that runs tests (`test`, `check`, `build`, `jacocoTestReport`) with the token in a job that uploads artifacts.
+
 The kit is never cached: any run of this repository can restore a cache entry written on the default branch, a pull request from a fork included, so no job that has the token saves a cache. With the token the kit lands in `~/.gradle/caches/modules-2` and the runner in `src/test/e2e/.kit`, `node_modules` and `~/.npm`. Each job decides whether it has the token before `setup-gradle`, whose cache is read-only in a job with the token (and on any branch but `main`); no cache or artifact holds `node_modules`, `~/.npm` or `.kit`; CodeQL's dependency caching is off. `.github/scripts/check_caches.py` (run by the Build workflow, with `--self-test`) checks every workflow for this and for the token rules above, and lists what each saving step would save; the `cache-guard` action, the last step of every Gradle job, lists the paths and fails the job if a saving step would hold the kit. On a push to `main` the Build workflow's `warm-cache` job builds without the token and is the one job that saves the Gradle cache.
 
 Without the token (a pull request from a fork, Dependabot) the build uses Maven Central and the Gradle Plugin Portal directly (the 429 retry is in `.github/actions/mockbukkit-from-source`), builds MockBukkit from its public source into Maven local (cached, `~/.m2/repository/org/mockbukkit` only, in jobs without the token), and leaves the kit out with a notice; the build and the unit tests run without it. The Build, Test, Lint, Coverage, Documentation and matrix workflows have a `without-test-kit` input for `workflow_dispatch` that runs them that way with the token present.
@@ -211,6 +213,14 @@ Unit tests (`./gradlew test`, JUnit 5 + MockK + MockBukkit 26.3):
     in `ServerStorageTest`, and only when `XINV_TEST_MYSQL`, `XINV_TEST_MARIADB` or
     `XINV_TEST_POSTGRESQL` point at a server (see the test's header); otherwise its 29 cases are
     skipped. CI does not set them. Each case drops the tables it created, `schema_version` included.
+    `SslVerifyServerTest` (5 cases, `ssl-verify` with MariaDB's driver and MySQL's) runs only when
+    `XINV_TEST_SSL_MARIADB` (a port on localhost) and `XINV_TEST_SSL_CA` (the authority's PEM file)
+    name a MariaDB server with TLS whose certificate is for `localhost` only, issued by a throwaway
+    authority (database `xinv_test`, user and password `xinv`); CI does not set them. It also runs
+    against MySQL 8. `PostgresSslVerifyServerTest` (4 cases, `verify-full` with Java's authorities
+    and with `sslrootcert`, under another name, `ssl-verify: false`) runs only when
+    `XINV_TEST_SSL_POSTGRES` (a port on localhost) and `XINV_TEST_SSL_CA` name such a PostgreSQL
+    server (TLS on, `hostssl` with a password).
     The kit's `MysqlStorageContractTest` (8 cases, MySQL's driver) runs only with
     `XINVENTORIES_TEST_MYSQL_URL` set; CI does not set it either.
 *   `DependencyIntegrationTest` (8 cases, runtime dependency downloads) runs only with
